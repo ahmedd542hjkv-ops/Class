@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="description" content="DuoTutor - تطبيق تتبع الدروس الخصوصية">
+    <title>DuoTutor</title>
+    
+    <!-- React & ReactDOM (Production Versions for Speed) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+
+    <!-- Config & Styles -->
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Cairo', 'sans-serif'],
+            },
+            colors: {
+              duo: {
+                primary: 'var(--color-primary)',
+                primaryDark: 'var(--color-primary-dark)',
+                bg: 'var(--color-bg)',
+                card: 'var(--color-card)',
+                text: 'var(--color-text)',
+                textMuted: 'var(--color-text-muted)',
+                border: 'var(--color-border)',
+                blue: '#1cb0f6',
+                blueDark: '#1899d6',
+                red: '#ff4b4b',
+                redDark: '#ea2b2b',
+                yellow: '#ffc800',
+                yellowDark: '#d9aa00',
+                gray: '#e5e5e5',
+                grayDark: '#afafaf',
+              }
+            },
+            animation: {
+                'check-pop': 'check-pop 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) forwards',
+                'fade-in': 'fadeIn 0.2s ease-out',
+                'slide-up': 'slideUp 0.3s ease-out',
+                'bounce-in': 'bounceIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275)',
+            },
+            keyframes: {
+                fadeIn: { '0%': { opacity: '0' }, '100%': { opacity: '1' } },
+                slideUp: { '0%': { transform: 'translateY(20px)', opacity: '0' }, '100%': { transform: 'translateY(0)', opacity: '1' } },
+                bounceIn: { '0%': { transform: 'scale(0.8)', opacity: '0' }, '100%': { transform: 'scale(1)', opacity: '1' } }
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      :root {
+        --color-primary: #58cc02;
+        --color-primary-dark: #46a302;
+        --color-bg: #fdfdfd;
+        --color-card: #ffffff;
+        --color-text: #4b4b4b;
+        --color-text-muted: #afafaf;
+        --color-border: #e5e5e5;
+      }
+      .dark {
+        --color-bg: #131f24;
+        --color-card: #202f36;
+        --color-text: #e5e5e5;
+        --color-text-muted: #6f8088;
+        --color-border: #37464f;
+      }
+      body {
+        background-color: var(--color-bg);
+        color: var(--color-text);
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+        transition: background-color 0.3s, color 0.3s;
+        overscroll-behavior-y: none;
+      }
+      ::-webkit-scrollbar { width: 0px; background: transparent; }
+      .duo-card {
+        border: 2px solid var(--color-border);
+        border-bottom-width: 4px;
+        border-radius: 1rem;
+        background-color: var(--color-card);
+        will-change: transform; 
+      }
+      @keyframes check-pop {
+        0% { transform: scale(0.5) rotate(-45deg); opacity: 0; }
+        60% { transform: scale(1.3) rotate(0deg); opacity: 1; }
+        100% { transform: scale(1) rotate(0deg); opacity: 1; }
+      }
+      button { touch-action: manipulation; user-select: none; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef, useCallback, memo } = React;
+
+        // --- AUDIO ENGINE ---
+        const SoundFX = {
+            ctx: null,
+            init: function() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') this.ctx.resume();
+            },
+            playTone: function(freq, type, duration, volume = 0.1) {
+                if (!this.ctx) this.init();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                gain.gain.setValueAtTime(volume, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + duration);
+            },
+            click: function() { this.playTone(600, 'sine', 0.1, 0.05); },
+            pop: function() { this.playTone(800, 'triangle', 0.1, 0.1); },
+            success: function() {
+                if (!this.ctx) this.init();
+                const now = this.ctx.currentTime;
+                [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
+                    this.playTone(freq, 'sine', 0.3, 0.1); // Simplified for performance
+                });
+            },
+            delete: function() { this.playTone(150, 'sawtooth', 0.2, 0.1); }
+        };
+
+        // --- PALETTES & ICONS ---
+        const PALETTES = [
+            { name: 'Green', primary: '#58cc02', dark: '#46a302' },
+            { name: 'Blue', primary: '#1cb0f6', dark: '#1899d6' },
+            { name: 'Red', primary: '#ff4b4b', dark: '#ea2b2b' },
+            { name: 'Yellow', primary: '#ffc800', dark: '#d9aa00' },
+            { name: 'Purple', primary: '#ce82ff', dark: '#a568cc' },
+            { name: 'Orange', primary: '#ff9600', dark: '#cc7800' },
+            { name: 'Pink', primary: '#ff82ca', dark: '#cc68a2' },
+            { name: 'Teal', primary: '#2ebfbf', dark: '#259999' },
+            { name: 'Indigo', primary: '#5865F2', dark: '#4752C4' },
+            { name: 'Cyan', primary: '#00cdff', dark: '#00a4cc' },
+        ];
+
+        const IconBase = ({ size = 24, strokeWidth = 2.5, className = "", children, ...props }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>{children}</svg>
+        );
+        const ChevronRight = (props) => <IconBase {...props}><path d="m9 18 6-6-6-6"/></IconBase>;
+        const Plus = (props) => <IconBase {...props}><path d="M5 12h14"/><path d="M12 5v14"/></IconBase>;
+        const Trash2 = (props) => <IconBase {...props}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-1 1-1h6c1 0 1 1 1 1v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></IconBase>;
+        const Calendar = (props) => <IconBase {...props}><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></IconBase>;
+        const Check = (props) => <IconBase {...props}><path d="M20 6 9 17l-5-5"/></IconBase>;
+        const Edit2 = (props) => <IconBase {...props}><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></IconBase>;
+        const XIcon = (props) => <IconBase {...props}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></IconBase>;
+        const AlertCircle = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></IconBase>;
+        const Settings = (props) => <IconBase {...props}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.1a2 2 0 0 1-1-1.74v-.47a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.35a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></IconBase>;
+        const Moon = (props) => <IconBase {...props}><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></IconBase>;
+        const Sun = (props) => <IconBase {...props}><circle cx="12" cy="12" r="5"/><path d="M12 1v2"/><path d="M12 21v2"/><path d="M4.22 4.22l1.42 1.42"/><path d="M18.36 18.36l1.42 1.42"/><path d="M1 12h2"/><path d="M21 12h2"/><path d="M4.22 19.78l1.42-1.42"/><path d="M18.36 5.64l1.42-1.42"/></IconBase>;
+        const Volume2 = (props) => <IconBase {...props}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></IconBase>;
+        const VolumeX = (props) => <IconBase {...props}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" x2="17" y1="9" y2="15"/><line x1="17" x2="23" y1="9" y2="15"/></IconBase>;
+
+        // --- UTILS ---
+        const generateUUID = () => Date.now().toString(36) + Math.random().toString(36).substr(2);
+
+        const useLongPress = (onLongPress, onClick, { shouldPreventDefault = true, delay = 500 } = {}) => {
+            const [longPressTriggered, setLongPressTriggered] = useState(false);
+            const timeout = useRef(null);
+            const targetRef = useRef(null);
+
+            const start = useCallback((event) => {
+                // IMPORTANT: Don't block scroll immediately, only block if long press triggers
+                if (shouldPreventDefault && event.target) targetRef.current = event.target;
+                timeout.current = setTimeout(() => {
+                    onLongPress(event);
+                    setLongPressTriggered(true);
+                }, delay);
+            }, [onLongPress, delay, shouldPreventDefault]);
+
+            const clear = useCallback((event, shouldTriggerClick = true) => {
+                if (timeout.current) clearTimeout(timeout.current);
+                // Only trigger click if long press didn't happen and we explicitly want to click
+                if (shouldTriggerClick && !longPressTriggered && onClick) {
+                    onClick(event);
+                }
+                setLongPressTriggered(false);
+                targetRef.current = null;
+            }, [longPressTriggered, onClick]);
+
+            return {
+                onMouseDown: (e) => start(e),
+                onTouchStart: (e) => start(e),
+                onMouseUp: (e) => clear(e),
+                onMouseLeave: (e) => clear(e, false),
+                onTouchEnd: (e) => clear(e),
+            };
+        };
+
+        // --- COMPONENTS ---
+
+        const DuoButton = memo(({ children, variant = 'primary', fullWidth = false, className = '', ...props }) => {
+            const baseStyles = "font-bold py-3 px-6 rounded-2xl border-b-4 active:border-b-0 active:translate-y-1 transition-all uppercase tracking-wider text-sm sm:text-base flex items-center justify-center gap-2 select-none";
+            const variants = {
+                primary: "bg-duo-primary border-duo-primaryDark text-white hover:opacity-90",
+                secondary: "bg-duo-blue border-duo-blueDark text-white hover:bg-[#20bdff]",
+                danger: "bg-duo-red border-duo-redDark text-white hover:bg-[#ff5f5f]",
+                ghost: "bg-transparent border-transparent text-duo-textMuted hover:bg-gray-100 dark:hover:bg-white/10 border-b-0 active:translate-y-0",
+            };
+            return (
+                <button className={`${baseStyles} ${variants[variant]} ${fullWidth ? 'w-full' : ''} ${className}`} {...props}>
+                    {children}
+                </button>
+            );
+        });
+
+        const DuoModal = ({ isOpen, onClose, title, children }) => {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in" onClick={onClose}>
+                    <div className="bg-duo-card w-full max-w-sm rounded-3xl border-2 border-duo-border border-b-4 overflow-hidden animate-slide-up shadow-2xl" onClick={e => e.stopPropagation()}>
+                        <div className="flex justify-between items-center p-4 border-b-2 border-duo-border bg-duo-bg">
+                            <h3 className="font-extrabold text-lg text-duo-text">{title}</h3>
+                            <button onClick={onClose} className="text-duo-textMuted hover:text-duo-red transition-colors">
+                                <XIcon size={24} strokeWidth={3} />
+                            </button>
+                        </div>
+                        <div className="p-6 text-duo-text">
+                            {children}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // Memoized Subject Card - The Key to Performance
+        const SubjectCard = memo(({ subject, onOpen, onEdit, onDelete, isMenuOpen, setMenuOpen, playSound }) => {
+            const remainingSessions = subject.sessions.filter(s => !s.isCompleted).length;
+            const due = remainingSessions * subject.costPerSession;
+            
+            // Handlers
+            const handlers = useLongPress(
+                (e) => {
+                    if (navigator.vibrate) navigator.vibrate(50);
+                    playSound('pop');
+                    setMenuOpen(subject.id);
+                },
+                (e) => {
+                    // This is the click handler
+                    if (!isMenuOpen) {
+                        playSound('click');
+                        onOpen(subject.id);
+                    } else {
+                        setMenuOpen(null);
+                    }
+                }
+            );
+
+            // Menu Action Handler
+            const handleAction = (e, action) => {
+                e.stopPropagation(); // Crucial: Stop it from bubbling to the Card click
+                e.preventDefault();
+                playSound('click');
+                action();
+                setMenuOpen(null); // Close menu after action
+            };
+
+            return (
+                <div className="relative group select-none">
+                    <div 
+                        {...handlers}
+                        className={`
+                            bg-duo-card p-4 transition-all cursor-pointer relative overflow-hidden duo-card
+                            ${isMenuOpen ? 'scale-[0.98] ring-4 ring-duo-blue border-duo-blue' : 'active:scale-[0.98]'}
+                        `}
+                    >
+                        <div className="flex justify-between items-start mb-2">
+                            <h3 className="text-xl font-extrabold text-duo-text">{subject.name}</h3>
+                            <div className="bg-duo-gray/30 dark:bg-white/10 px-3 py-1 rounded-lg text-sm font-bold text-duo-text">
+                                {subject.costPerSession} د.ت / حصة
+                            </div>
+                        </div>
+                        
+                        <div className="flex justify-between items-end mt-4">
+                            <div className="text-sm text-duo-textMuted font-bold">
+                                {remainingSessions} حصص متبقية
+                            </div>
+                            <div className={`text-xl font-black ${due > 0 ? 'text-duo-red' : 'text-duo-primary'}`}>
+                                {due} د.ت
+                            </div>
+                        </div>
+                        
+                        <div className="w-full h-3 bg-duo-border rounded-full mt-4 overflow-hidden" dir="ltr">
+                            <div 
+                                className="h-full bg-duo-yellow transition-all duration-500"
+                                style={{ 
+                                    width: `${subject.sessions.length > 0 
+                                        ? ((subject.sessions.length - remainingSessions) / subject.sessions.length) * 100 
+                                        : 0}%` 
+                                }}
+                            />
+                        </div>
+
+                        {/* Overlay Menu */}
+                        {isMenuOpen && (
+                            <div 
+                                className="absolute inset-0 bg-duo-bg/95 backdrop-blur-[4px] z-10 flex flex-row items-center justify-center gap-6 animate-fade-in"
+                                // Stop clicks on the empty space from closing the menu instantly or triggering card click
+                                onClick={(e) => e.stopPropagation()} 
+                                onTouchStart={(e) => e.stopPropagation()}
+                            >
+                                <button 
+                                    onClick={(e) => handleAction(e, () => onEdit(subject))}
+                                    className="w-16 h-16 rounded-full bg-duo-blue border-b-4 border-duo-blueDark flex items-center justify-center text-white shadow-lg active:border-b-0 active:translate-y-1 transition-all animate-bounce-in"
+                                >
+                                    <Edit2 size={28} />
+                                </button>
+                                
+                                <button 
+                                    onClick={(e) => handleAction(e, () => onDelete(subject.id))}
+                                    className="w-16 h-16 rounded-full bg-duo-red border-b-4 border-duo-redDark flex items-center justify-center text-white shadow-lg active:border-b-0 active:translate-y-1 transition-all animate-bounce-in"
+                                    style={{ animationDelay: '50ms' }}
+                                >
+                                    <Trash2 size={28} />
+                                </button>
+
+                                <button 
+                                    onClick={(e) => handleAction(e, () => setMenuOpen(null))}
+                                    className="w-16 h-16 rounded-full bg-duo-gray border-b-4 border-duo-grayDark flex items-center justify-center text-duo-textMuted shadow-lg active:border-b-0 active:translate-y-1 transition-all animate-bounce-in"
+                                    style={{ animationDelay: '100ms' }}
+                                >
+                                    <XIcon size={28} />
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }, (prev, next) => {
+            // Only re-render if the menu state changes FOR THIS CARD or the subject data changes
+            const isMenuChanged = (prev.isMenuOpen !== next.isMenuOpen) || (next.isMenuOpen && prev.isMenuOpen);
+            return !isMenuChanged && prev.subject === next.subject;
+        });
+
+        // --- MAIN APP ---
+        const App = () => {
+            const [subjects, setSubjects] = useState(() => {
+                try { return JSON.parse(localStorage.getItem('duo_data')) || []; } catch { return []; }
+            });
+            const [settings, setSettings] = useState(() => {
+                try { 
+                    return JSON.parse(localStorage.getItem('duo_settings')) || {
+                        darkMode: false, soundEnabled: true, primaryColor: PALETTES[0]
+                    }; 
+                } catch { 
+                    return { darkMode: false, soundEnabled: true, primaryColor: PALETTES[0] }; 
+                }
+            });
+
+            const [view, setView] = useState('HOME');
+            const [activeSubjectId, setActiveSubjectId] = useState(null);
+            const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+            
+            // Edit/Create State
+            const [editingSubject, setEditingSubject] = useState(null);
+            const [newSubName, setNewSubName] = useState('');
+            const [newSubCost, setNewSubCost] = useState('');
+            const [editName, setEditName] = useState('');
+            const [editCost, setEditCost] = useState('');
+            
+            const [menuSubjectId, setMenuSubjectId] = useState(null);
+
+            // Persistence
+            useEffect(() => localStorage.setItem('duo_data', JSON.stringify(subjects)), [subjects]);
+            useEffect(() => localStorage.setItem('duo_settings', JSON.stringify(settings)), [settings]);
+
+            // Theme Application
+            useEffect(() => {
+                const root = document.documentElement;
+                if (settings.darkMode) root.classList.add('dark'); else root.classList.remove('dark');
+                root.style.setProperty('--color-primary', settings.primaryColor.primary);
+                root.style.setProperty('--color-primary-dark', settings.primaryColor.dark);
+            }, [settings]);
+
+            const playSound = useCallback((type) => {
+                if (settings.soundEnabled) {
+                    if (type === 'click') SoundFX.click();
+                    if (type === 'pop') SoundFX.pop();
+                    if (type === 'success') SoundFX.success();
+                    if (type === 'delete') SoundFX.delete();
+                }
+            }, [settings.soundEnabled]);
+
+            // Handlers
+            const handleCreate = () => {
+                if (!newSubName.trim() || !newSubCost) return;
+                playSound('success');
+                setSubjects(prev => [...prev, {
+                    id: generateUUID(), name: newSubName, costPerSession: parseFloat(newSubCost), sessions: []
+                }]);
+                setNewSubName(''); setNewSubCost(''); setView('HOME');
+            };
+
+            const handleUpdate = () => {
+                if (!editingSubject || !editName.trim() || !editCost) return;
+                playSound('success');
+                setSubjects(prev => prev.map(s => s.id === editingSubject.id ? { ...s, name: editName, costPerSession: parseFloat(editCost) } : s));
+                setEditingSubject(null);
+            };
+
+            const handleDelete = useCallback((id) => {
+                // Must use a timeout to allow the sound to play and UI to update before blocking with alert
+                playSound('delete');
+                setTimeout(() => {
+                    if (window.confirm('هل أنت متأكد من حذف هذه المادة؟')) {
+                        setSubjects(prev => prev.filter(s => s.id !== id));
+                        setMenuSubjectId(null);
+                        if (activeSubjectId === id) {
+                            setView('HOME');
+                            setActiveSubjectId(null);
+                        }
+                    }
+                }, 100);
+            }, [activeSubjectId, playSound]);
+
+            // Calculate Totals
+            const totalDue = useMemo(() => {
+                if (view === 'SUBJECT_DETAIL') {
+                    const sub = subjects.find(s => s.id === activeSubjectId);
+                    return sub ? sub.sessions.filter(s => !s.isCompleted).length * sub.costPerSession : 0;
+                }
+                return subjects.reduce((acc, sub) => acc + (sub.sessions.filter(s => !s.isCompleted).length * sub.costPerSession), 0);
+            }, [subjects, view, activeSubjectId]);
+
+            const activeSubject = useMemo(() => subjects.find(s => s.id === activeSubjectId), [subjects, activeSubjectId]);
+
+            return (
+                <div className="min-h-screen bg-duo-bg font-sans" onClick={() => menuSubjectId && setMenuSubjectId(null)}>
+                    {/* Header */}
+                    <div className="sticky top-0 z-50 bg-duo-bg/95 backdrop-blur-sm border-b-2 border-duo-border p-4 flex justify-between items-center shadow-sm h-[72px]">
+                        <div className="flex items-center gap-3">
+                            {view !== 'HOME' ? (
+                                <button onClick={() => { playSound('click'); setView('HOME'); }} className="text-duo-textMuted hover:text-duo-text">
+                                    <ChevronRight size={32} />
+                                </button>
+                            ) : (
+                                <button onClick={() => { playSound('click'); setIsSettingsOpen(true); }} className="text-duo-textMuted hover:text-duo-text">
+                                    <Settings size={28} />
+                                </button>
+                            )}
+                            <h1 className="text-xl font-extrabold text-duo-text truncate max-w-[150px]">
+                                {view === 'HOME' ? 'DuoTutor' : (view === 'CREATE' ? 'مادة جديدة' : activeSubject?.name)}
+                            </h1>
+                        </div>
+                        <div className="flex items-center gap-2 px-4 py-2 bg-duo-card border-2 border-duo-border rounded-xl">
+                            <span className={`font-bold ${totalDue > 0 ? 'text-duo-red' : 'text-duo-primary'}`}>{totalDue} د.ت</span>
+                        </div>
+                    </div>
+
+                    <main className="max-w-2xl mx-auto pb-32">
+                        {view === 'HOME' && (
+                            <div className="px-4 py-6 grid gap-4 animate-fade-in">
+                                {subjects.length === 0 ? (
+                                    <div className="text-center py-20 opacity-50 select-none">
+                                        <div className="w-32 h-32 bg-duo-border rounded-full mx-auto mb-6 flex items-center justify-center">
+                                            <Calendar size={64} className="text-duo-textMuted" />
+                                        </div>
+                                        <h2 className="text-2xl font-bold text-duo-text mb-2">لا توجد مواد</h2>
+                                        <p className="text-duo-textMuted">أضف مادة للبدء</p>
+                                    </div>
+                                ) : (
+                                    subjects.map(subject => (
+                                        <SubjectCard 
+                                            key={subject.id}
+                                            subject={subject}
+                                            onOpen={(id) => { setActiveSubjectId(id); setView('SUBJECT_DETAIL'); }}
+                                            onEdit={(s) => { 
+                                                setEditName(s.name); setEditCost(s.costPerSession); 
+                                                setEditingSubject(s); setMenuSubjectId(null); 
+                                            }}
+                                            onDelete={handleDelete}
+                                            isMenuOpen={menuSubjectId === subject.id}
+                                            setMenuOpen={setMenuSubjectId}
+                                            playSound={playSound}
+                                        />
+                                    ))
+                                )}
+                                <div className="fixed bottom-6 left-6 z-40">
+                                    <button 
+                                        onClick={(e) => { e.stopPropagation(); playSound('click'); setView('CREATE'); }}
+                                        className="w-16 h-16 bg-duo-primary border-b-4 border-duo-primaryDark rounded-2xl flex items-center justify-center text-white shadow-lg active:border-b-0 active:translate-y-1 transition-all"
+                                    >
+                                        <Plus size={32} strokeWidth={3} />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {view === 'CREATE' && (
+                            <div className="p-4 pt-8 animate-slide-up">
+                                <h2 className="text-2xl font-extrabold text-center mb-8 text-duo-text">إضافة مادة</h2>
+                                <div className="space-y-6">
+                                    <input type="text" value={newSubName} onChange={(e) => setNewSubName(e.target.value)} placeholder="اسم المادة" className="w-full bg-duo-card border-2 border-duo-border focus:border-duo-blue outline-none rounded-xl p-4 text-lg font-bold text-duo-text" autoFocus />
+                                    <input type="number" value={newSubCost} onChange={(e) => setNewSubCost(e.target.value)} placeholder="سعر الحصة" className="w-full bg-duo-card border-2 border-duo-border focus:border-duo-blue outline-none rounded-xl p-4 text-lg font-bold text-duo-text" />
+                                    <DuoButton onClick={handleCreate} fullWidth>حفظ</DuoButton>
+                                </div>
+                            </div>
+                        )}
+                        
+                        {view === 'SUBJECT_DETAIL' && activeSubject && (
+                            <SubjectDetailView subject={activeSubject} setSubjects={setSubjects} playSound={playSound} />
+                        )}
+                    </main>
+
+                    {/* Edit Modal */}
+                    <DuoModal isOpen={!!editingSubject} onClose={() => setEditingSubject(null)} title="تعديل المادة">
+                        <div className="space-y-4">
+                            <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-duo-card border-2 border-duo-border rounded-xl p-3 font-bold text-duo-text" />
+                            <input type="number" value={editCost} onChange={(e) => setEditCost(e.target.value)} className="w-full bg-duo-card border-2 border-duo-border rounded-xl p-3 font-bold text-duo-text" />
+                            <DuoButton onClick={handleUpdate} fullWidth>حفظ</DuoButton>
+                        </div>
+                    </DuoModal>
+
+                    {/* Settings Modal */}
+                    <DuoModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="الإعدادات">
+                         <SettingsView settings={settings} setSettings={setSettings} playSound={playSound} />
+                    </DuoModal>
+                </div>
+            );
+        };
+
+        const SubjectDetailView = ({ subject, setSubjects, playSound }) => {
+            const [addCount, setAddCount] = useState('');
+            const [deleteMode, setDeleteMode] = useState(false);
+            
+            const handleAdd = () => {
+                if(!addCount) return;
+                playSound('success');
+                setSubjects(prev => prev.map(s => {
+                    if (s.id !== subject.id) return s;
+                    const newSessions = Array.from({length: parseInt(addCount)}).map(() => ({ id: generateUUID(), isCompleted: false }));
+                    return { ...s, sessions: [...s.sessions, ...newSessions] };
+                }));
+                setAddCount('');
+            };
+
+            const toggleSession = (sessId) => {
+                if (deleteMode) {
+                    playSound('delete');
+                    setSubjects(prev => prev.map(s => s.id === subject.id ? { ...s, sessions: s.sessions.filter(x => x.id !== sessId) } : s));
+                } else {
+                    playSound('pop');
+                    setSubjects(prev => prev.map(s => s.id === subject.id ? { ...s, sessions: s.sessions.map(x => x.id === sessId ? { ...x, isCompleted: !x.isCompleted } : x) } : s));
+                }
+            };
+
+            // Splitting logic
+            const chunks = [];
+            for (let i = 0; i < subject.sessions.length; i += 4) chunks.push(subject.sessions.slice(i, i + 4));
+
+            return (
+                <div className="animate-fade-in">
+                    <div className="bg-duo-primary p-6 pb-12 rounded-b-[2rem] text-white shadow-sm mb-[-2rem] relative z-0">
+                       <p className="font-bold text-white/80 uppercase text-sm">سعر الحصة</p>
+                       <p className="text-4xl font-black">{subject.costPerSession} د.ت</p>
+                    </div>
+                    <div className="px-4 relative z-10">
+                         {/* Controls */}
+                        <div className="bg-duo-card duo-card p-4 mb-6 flex gap-2 items-center shadow-sm">
+                             {deleteMode ? (
+                                 <button onClick={() => setDeleteMode(false)} className="w-full py-3 bg-duo-red text-white font-bold rounded-xl animate-bounce-in">إلغاء الحذف</button>
+                             ) : (
+                                <>
+                                    <input type="number" value={addCount} onChange={(e) => setAddCount(e.target.value)} placeholder="عدد الحصص..." className="flex-1 bg-duo-bg border-2 border-duo-border rounded-xl px-4 py-3 font-bold outline-none text-duo-text" />
+                                    <DuoButton onClick={handleAdd} className="!py-3 !px-4"><Plus size={24} /></DuoButton>
+                                </>
+                             )}
+                        </div>
+
+                        {chunks.map((chunk, i) => (
+                            <div key={i} className="mb-4 animate-slide-up">
+                                <div className="flex items-center gap-4 mb-4 cursor-pointer" onClick={() => { playSound('pop'); setDeleteMode(!deleteMode); }}>
+                                    <div className={`h-[2px] flex-1 ${deleteMode ? 'bg-duo-red' : 'bg-duo-border'}`}></div>
+                                    <span className={`text-xs font-bold uppercase px-3 py-1 rounded-full border-2 ${deleteMode ? 'bg-duo-red text-white border-duo-red' : 'bg-duo-bg text-duo-textMuted border-duo-border'}`}>
+                                        الشهر {i + 1}
+                                    </span>
+                                    <div className={`h-[2px] flex-1 ${deleteMode ? 'bg-duo-red' : 'bg-duo-border'}`}></div>
+                                </div>
+                                <div className="grid grid-cols-4 gap-2">
+                                    {chunk.map((sess, idx) => (
+                                        <button key={sess.id} onClick={() => toggleSession(sess.id)} className={`
+                                            aspect-square rounded-2xl flex items-center justify-center border-b-4 transition-all relative
+                                            ${deleteMode ? 'bg-red-50 border-duo-red text-duo-red' : (sess.isCompleted ? 'bg-duo-border/30 border-duo-border text-duo-textMuted' : 'bg-duo-card border-duo-border hover:border-duo-blue active:border-b-0 active:translate-y-1')}
+                                        `}>
+                                            <span className="absolute top-1 right-2 text-[10px] font-bold opacity-50">{(i*4)+idx+1}</span>
+                                            {deleteMode ? <Trash2 size={24} /> : (sess.isCompleted ? <Check size={28} className="animate-check-pop text-duo-primaryDark" strokeWidth={4} /> : <div className="w-4 h-4 rounded-sm border-2 border-duo-border"></div>)}
+                                        </button>
+                                    ))}
+                                    {Array.from({ length: 4 - chunk.length }).map((_, k) => <div key={k} className="aspect-square border-2 border-dashed border-duo-border rounded-2xl opacity-20" />)}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        const SettingsView = ({ settings, setSettings, playSound }) => (
+            <div className="space-y-4 animate-fade-in">
+                <div onClick={() => { playSound('click'); setSettings(s => ({...s, darkMode: !s.darkMode})); }} className="bg-duo-gray/20 dark:bg-white/5 p-4 rounded-2xl flex justify-between items-center cursor-pointer">
+                    <span className="font-bold">الوضع الليلي</span>
+                    <div className={`p-2 rounded-xl ${settings.darkMode ? 'bg-duo-blue text-white' : 'bg-duo-yellow text-white'}`}>{settings.darkMode ? <Moon size={24} /> : <Sun size={24} />}</div>
+                </div>
+                <div onClick={() => { playSound('click'); setSettings(s => ({...s, soundEnabled: !s.soundEnabled})); }} className="bg-duo-gray/20 dark:bg-white/5 p-4 rounded-2xl flex justify-between items-center cursor-pointer">
+                    <span className="font-bold">الصوت</span>
+                    <div className={`p-2 rounded-xl ${settings.soundEnabled ? 'bg-duo-primary text-white' : 'bg-duo-gray text-white'}`}>{settings.soundEnabled ? <Volume2 size={24} /> : <VolumeX size={24} />}</div>
+                </div>
+                <div>
+                    <h3 className="text-center font-bold mb-2">الألوان</h3>
+                    <div className="grid grid-cols-5 gap-2">
+                        {PALETTES.map(p => (
+                            <button key={p.name} onClick={() => { playSound('click'); setSettings(s => ({...s, primaryColor: p})); }} style={{backgroundColor: p.primary}} className="aspect-square rounded-xl flex items-center justify-center">
+                                {settings.primaryColor.name === p.name && <Check className="text-white" />}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+            </div>
+        );
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
